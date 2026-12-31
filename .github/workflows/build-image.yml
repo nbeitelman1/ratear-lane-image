@@ -1,0 +1,64 @@
+name: Build and push lane image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check HF_TOKEN availability
+        id: hf
+        env:
+          HF_TOKEN_VALUE: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN_VALUE" ]; then
+            echo "::warning::HF_TOKEN repo secret is NOT set. Build will proceed WITHOUT baking the gated pyannote model (see Dockerfile/README checklist #4). Set the HF_TOKEN repo secret and re-run to bake pyannote in."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "HF_TOKEN repo secret is present; it will be passed as a BuildKit secret."
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and push (without HF_TOKEN secret)
+        if: steps.hf.outputs.present == 'false'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ghcr.io/nbeitelman1/ratear-lane:latest
+            ghcr.io/nbeitelman1/ratear-lane:${{ github.sha }}
+
+      - name: Build and push (with HF_TOKEN secret)
+        if: steps.hf.outputs.present == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ghcr.io/nbeitelman1/ratear-lane:latest
+            ghcr.io/nbeitelman1/ratear-lane:${{ github.sha }}
+          secrets: |
+            hf_token=${{ secrets.HF_TOKEN }}
